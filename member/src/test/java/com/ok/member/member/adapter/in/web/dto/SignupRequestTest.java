@@ -95,6 +95,20 @@ class SignupRequestTest {
         assertThat(result).contains("password=****");
     }
 
+    @Test
+    void toString은_각_값을_자기_이름_칸에_담는다() {
+        // given
+        SignupRequest request = new SignupRequest("tester01", "password1!", "tester@example.com",
+                "홍길동", "길동이", true, false);
+
+        // when
+        String sut = request.toString();
+
+        // then
+        assertThat(sut).isEqualTo("SignupRequest[loginId=tester01, password=****, email=tester@example.com, "
+                + "name=홍길동, nickname=길동이, termsAgreed=true, privacyAgreed=false]");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"a@b", "tester@example", "tester@.com", "tester@example.c", "@example.com"})
     @DisplayName("최상위 도메인이 없거나 형식이 잘못된 이메일은 검증에 실패한다")

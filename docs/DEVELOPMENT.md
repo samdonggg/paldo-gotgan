@@ -487,13 +487,13 @@ Boot의 Flyway 자동 설정은 Flyway 빈이 하나라는 전제라서, 스키�
 
 ## 6. 모듈 구조 (Gradle 서브프로젝트 + Spring Modulith)
 
-도메인 모듈마다 Gradle 서브프로젝트이고, 모든 모듈을 함께 올리는 `monolith`가 운영 배포 단위입니다. `com.ok` 바로 아래 패키지가 하나의 모듈이고, 서브프로젝트 이름과 같습니다.
+도메인 모듈마다 Gradle 서브프로젝트입니다. 운영은 모듈마다 이미지를 만들어 컨테이너를 따로 띄웁니다(`deploy/app`, #823). 모든 모듈을 한 프로세스로 묶은 `monolith`는 로컬 통합 실행과 롤백용 운영 구성(`deploy/compose.prod.yml`)에 씁니다. `com.ok` 바로 아래 패키지가 하나의 모듈이고, 서브프로젝트 이름과 같습니다.
 
 | 서브프로젝트 | 설명 | 단독 실행 포트 |
 |---|---|---|
 | `common` | 공통 코드와 전역 설정(`com.ok.common.config`의 `SecurityConfig`, JWT 검증, Flyway 도우미 등). 도메인을 참조하지 않는 코드만 둔다. 앱이 아니라 라이브러리 | - |
 | `media`, `member`, `wallet`, `order`, `product`, `delivery`, `payout`, `refund` | 도메인 모듈. 각자 단독으로 기동하는 앱 클래스(`com.ok.<모듈 이름>Application`)를 가진다 | 8081, 8082, 8083, 8084, 8085, 8086, 8087, 8088 (이 순서) |
-| `monolith` | 모든 모듈을 의존하는 통합 앱(`PaldoGotganApplication`). 운영 이미지가 이것이고, 모듈 간 이벤트 연동은 이 앱에서만 동작한다. 여러 모듈을 가로지르는 테스트를 둔다 | 8080 |
+| `monolith` | 모든 모듈을 의존하는 통합 앱(`PaldoGotganApplication`). 로컬 통합 실행과 롤백용 운영 구성에 쓴다. 모듈 간 연동은 Kafka와 내부 API(`/internal/**`)로 하므로 모듈별 컨테이너에서도 동작한다. 여러 모듈을 가로지르는 테스트를 둔다 | 8080 |
 | `carrier-simulator` | Delivery Tracker를 대신하는 시험용 가짜 택배사 서버. 도메인 모듈이 아니고 `monolith`에 넣지 않는다. [가짜 택배사](#가짜-택배사carrier-simulator) 참고 | 8090 |
 
 - 공통 빌드 설정은 `build-logic`(컨벤션 플러그인 `ok.java-conventions`, 도메인 모듈용 `ok.spring-module-conventions`)에, 의존 버전은 `gradle/libs.versions.toml`에 있습니다. 컨벤션 플러그인은 플러그인, 툴체인, 테스트 설정 같은 공통 설정만 주고, 의존성은 모듈의 `build.gradle.kts`에 직접 적습니다.
@@ -1236,8 +1236,9 @@ member(auth)는 검증용 공개키 목록(`jwt.verification-keys` 전체)을 `G
 
 | 앱 | 검증 키 출처 | 이유 |
 |---|---|---|
-| monolith (운영) | 로컬 공개키 파일 | member가 같은 앱 안에 있어 HTTP로 부를 필요가 없음 |
-| member 단독 실행 | 로컬 공개키 파일 | 발급하는 앱. `jwk-set-uri`를 설정하면 기동하지 않습니다 |
+| member (운영 컨테이너, 단독 실행) | 로컬 공개키 파일 | 발급하는 앱. `jwk-set-uri`를 설정하면 기동하지 않습니다. 운영 compose는 member에만 `JWT_JWK_SET_URI`를 빈 값으로 덮어씁니다 |
+| 다른 모듈 (운영 컨테이너) | member의 JWKS | `deploy/app/compose.yml`이 `JWT_JWK_SET_URI`를 `http://127.0.0.1:8082/.well-known/jwks.json`으로 넘깁니다 |
+| monolith (롤백용 운영 구성, 로컬) | 로컬 공개키 파일 | member가 같은 앱 안에 있어 HTTP로 부를 필요가 없음 |
 | 다른 모듈 앱 (기본) | 로컬 공개키 파일 (`keys/rs256-v1-public.pem`) | member를 띄우지 않아도 개발할 수 있게 |
 | 다른 모듈 앱 + `JWT_JWK_SET_URI` | member의 JWKS | 분리 배포용. 이때 `verification-keys`는 읽지 않아 키 파일이 없어도 됩니다 |
 
@@ -1280,7 +1281,8 @@ order 기동 로그에 `JWT 검증 키: 원격 JWKS uri=http://localhost:8082/..
 
 - 로컬은 저장소 루트의 `keys/rs256-v1-public.pem`, `keys/rs256-v1-private.pem`을 씁니다(`keys/`는 `.gitignore`에 있음). 다른 위치를 쓰려면 `.env`에 `jwt.signing.private-key=file:/절대경로.pem`처럼 설정 키를 직접 적습니다.
 - IDE에서 `main`을 바로 실행하면 `bootRun`과 달리 저장소 루트를 모르므로 키 파일을 찾지 못해 기동에 실패합니다. 실행 설정의 작업 디렉터리를 저장소 루트로 두거나, 모듈 앱은 환경 변수 `OK_ROOT_DIR`에 저장소 루트를 넣습니다.
-- 운영(monolith, `prod` 프로필)은 서버 키 폴더의 `jwt.yaml`을 반드시 읽어 위 설정을 덮어씁니다(`application-prod.yml`). 이미지를 다시 만들지 않고 키를 교체하기 위해서입니다.
+- 롤백용 운영 구성(monolith, `prod` 프로필)은 서버 키 폴더의 `jwt.yaml`을 반드시 읽어 위 설정을 덮어씁니다(`monolith`의 `application-prod.yml`). 이미지를 다시 만들지 않고 키를 교체하기 위해서입니다.
+- 현재 운영 구성의 member 컨테이너는 `jwt.yaml`을 읽지 않습니다. 이 import가 `monolith`의 `application-prod.yml`에만 있어서, member는 `application-member.yaml`의 고정 경로(`/app/keys/rs256-v1-*.pem`. `deploy/app/compose.yml`과 같은 폴더의 `keys`를 마운트)를 씁니다. 그래서 아래 키 교체 절차를 이 구성에 그대로 적용할 수 없고, 이 구성의 교체 절차는 아직 정하지 않았습니다.
 - 키 파일 이름은 `kid`를 따릅니다(`<kid>-private.pem`, `<kid>-public.pem`). 교체 중에는 옛 키와 새 키가 한 폴더에 함께 있기 때문입니다.
 - RSA 키는 2048비트 이상이어야 기동됩니다. 개발·운영 환경은 서로 다른 키를 쓰고, 개인키는 저장소에 올리지 않습니다.
 - 테스트는 `common/src/test/resources/jwt`의 테스트 전용 키 쌍을 씁니다(`application-test.yml`). 개발·운영에서 쓰지 않습니다.
@@ -1304,7 +1306,8 @@ openssl pkey -in keys/rs256-v1-private.pem -pubout -out keys/rs256-v1-public.pem
 2. 1이 모든 앱에 반영된 뒤, member·monolith의 `jwt.signing`을 `rs256-v2`와 새 개인키로 바꿉니다. 새 토큰은 `rs256-v2`로 서명되고, 이전 토큰도 `rs256-v1` 공개키로 계속 검증됩니다.
 3. Access Token 유효 기간(30분)이 지나면 검증 목록에서 `rs256-v1`을 빼고 그 키 파일을 지웁니다.
 
-- 1과 2를 한 번에 반영하면 새 토큰을 아직 `rs256-v2`를 모르는 앱이 거부할 수 있습니다. 앱이 하나(운영의 monolith)일 때는 `jwt.yaml`을 한 번 고쳐 함께 반영합니다.
+- 1과 2를 한 번에 반영하면 새 토큰을 아직 `rs256-v2`를 모르는 앱이 거부할 수 있습니다. 검증하는 앱이 하나뿐인 롤백용 운영 구성(monolith)에서만 `jwt.yaml`을 한 번 고쳐 함께 반영합니다.
+- 현재 운영 구성(모듈별 컨테이너)은 검증하는 앱이 여럿이라 1과 2를 한 번에 반영하면 안 됩니다. 아래 JWKS 항목대로 단계를 나눕니다. 다만 이 구성의 member는 `jwt.yaml`을 읽지 않으므로(위 설정 설명), 키 목록을 바꾸는 방법부터 정해야 합니다.
 - 이 지름길은 토큰을 발급하는 인스턴스가 하나일 때만 안전합니다. member나 monolith를 2대 이상 띄우거나 롤링·카나리로 배포하면, 각 단계를 모든 인스턴스에 롤아웃한 뒤 다음 단계로 넘어가고 1과 2를 한 배포에 합치지 않습니다. 합치면 롤아웃 중 새 키로 서명한 토큰을 아직 새 키가 없는 인스턴스의 JWKS로 검증하게 되어 401이 됩니다. 다음 단계로 넘어가기 전에 인스턴스마다 `/.well-known/jwks.json`의 `kid` 목록이 같은지 확인합니다.
 - 검증 앱이 JWKS를 쓰면 1은 member의 `verification-keys`에만 추가하고 member를 재시작합니다. 다른 앱은 바꾸지 않습니다. 2는 캐시 시간(기본 5분) 이상 기다린 뒤 합니다. 처음 보는 `kid`는 바로 다시 받아 오므로 기다리지 않아도 대개 동작하지만, 모든 앱이 새 키를 받은 상태에서 서명을 바꾸는 편이 안전합니다. 3도 member만 고칩니다.
 - 개인키가 유출되었으면 3을 기다리지 않고 옛 키를 바로 뺍니다. 그 키로 서명된 토큰이 모두 거부되고, 사용자는 Refresh Token으로 재발급받습니다. Refresh Token은 JWT가 아니라서 영향이 없습니다.

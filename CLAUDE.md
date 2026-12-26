@@ -1,6 +1,6 @@
 # paldo-gotgan
 
-Spring Boot 4 / Java 25 / Gradle 멀티 모듈(서브프로젝트) + Spring Modulith 기반 백엔드. 모든 모듈을 함께 올리는 `monolith`가 운영 배포 단위다. 프로젝트 실행 방법과 기술 스택은 `docs/DEVELOPMENT.md`를 본다.
+Spring Boot 4 / Java 25 / Gradle 멀티 모듈(서브프로젝트) + Spring Modulith 기반 백엔드. 운영은 모듈마다 컨테이너를 따로 띄운다(`deploy/app`). 모든 모듈을 한 프로세스로 묶은 `monolith`는 로컬 통합 실행과 롤백용 운영 구성(`deploy/compose.prod.yml`)에 쓴다. 프로젝트 실행 방법과 기술 스택은 `docs/DEVELOPMENT.md`를 본다.
 
 ## 컨벤션 규칙
 

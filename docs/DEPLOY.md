@@ -1,5 +1,9 @@
 # 배포 가이드
 
+> **이 문서는 롤백용 monolith 구성(`deploy/compose.prod.yml`, `deploy/nginx`) 기준입니다.**
+> 현재 운영은 app 서버에 모듈 8개를 컨테이너로 따로 띄우고(`deploy/app`), infra 서버에 MySQL·Redis·Kafka를 띄웁니다(`deploy/infra`, #823). monolith 배포 파일은 롤백용으로 남겨 두었습니다.
+> 현재 구성의 배포·롤백·장애 대응 절차는 아직 이 문서에 없습니다. `deploy/app/deploy.sh`의 사용법(`deploy`, `rollback`, `stop`, `status`)과 각 compose 파일의 주석을 봅니다.
+
 EC2 한 대에 nginx·앱·MySQL·Redis(클러스터 6노드)·Kafka를 Docker 컨테이너로 띄워 수동으로 배포하는 방법입니다.
 서버(EC2) 자체를 만드는 방법은 [`INFRA.md`](INFRA.md)를 보세요.
 
@@ -349,7 +353,7 @@ APP_IMAGE_TAG=<이전 SHA 태그> ./deploy.sh                                   
 - **점검 시간 예상**: 앱 중지 시간 = 백업 시간 + 이전(순간) + 이전 전후 비교. 이 중 비교(`CHECKSUM TABLE`)가 데이터 크기에 비례합니다. 운영 스냅숏을 복원한 DB에서 `migrate.sh all`을 실제로 실행해 걸리는 시간을 재고, 너무 길면 `SNAPSHOT_MODE=rows`(행 수만 비교)로 줄일지 정합니다. `rows`는 체크섬 비교를 하지 않으므로 그 만큼 검증이 약해집니다.
 - **MySQL 권한 설정**: `SELECT @@partial_revokes;`. `ON`이면 와일드카드 권한이 문자 그대로 해석되는데, 이 절차는 스키마 8개를 하나씩 명시해 권한을 주므로 영향이 없어야 합니다. `20_verify.sql`의 권한 점검이 PASS인지 확인합니다.
 - **알려진 마이그레이션 목록**: `00_preflight.sql`의 목록은 이 PR 시점의 55개입니다. 이후 병합된 마이그레이션이 운영 DB에 이미 적용돼 있으면 사전 점검이 멈추고, `migrate.sh`가 저장소의 마이그레이션 파일과 목록이 다르면 경고를 출력합니다. 그 경우 목록(`00_preflight.sql`)과 `20_verify.sql`의 행 수, `migrate.sh`의 이력 합계(54)를 새 마이그레이션까지 포함하도록 고친 뒤 실행합니다.
-- **앱 계정 권한**: 앱 계정이 모든 모듈 스키마에 `ALL` 권한을 가집니다. 모듈 단독 실행(개발)에는 모듈별 계정이 있지만([`DEVELOPMENT.md`의 모듈 DB 계정](DEVELOPMENT.md#스키마계정-생성)), 운영 `monolith`는 이 공용 계정을 씁니다.
+- **앱 계정 권한**: 앱 계정이 모든 모듈 스키마에 `ALL` 권한을 가집니다. 모듈 단독 실행(개발)에는 모듈별 계정이 있지만([`DEVELOPMENT.md`의 모듈 DB 계정](DEVELOPMENT.md#스키마계정-생성)), 운영은 이 공용 계정을 씁니다. 롤백용 monolith뿐 아니라 현재 구성의 모듈 컨테이너 8개도 모두 같은 계정(`MYSQL_USER`)으로 접속합니다(`deploy/app/compose.yml`의 `DB_USERNAME`).
 
 ## 9. JWT 서명 키 (#313)
 
@@ -415,7 +419,8 @@ docker compose -f compose.prod.yml restart app
 1. `jwt.yaml`의 `verification-keys`에 `rs256-v2`를 **추가**하고, `signing`을 `rs256-v2`와 새 개인키로 바꾼 뒤 재시작합니다. 새 토큰은 `rs256-v2`로 서명되고, 이전 토큰은 `rs256-v1` 공개키로 만료될 때까지 검증됩니다.
 2. Access Token 유효 기간(30분)이 지나면 `verification-keys`에서 `rs256-v1`을 빼고 재시작한 뒤 `rs256-v1-*.pem`을 지웁니다.
 
-- 앱이 monolith 하나라 검증 목록 추가와 서명 키 변경을 한 번에 합니다. 검증하는 앱이 여럿이거나 monolith를 2대 이상으로 늘리면 한 번에 할 수 없고 단계를 나눠야 합니다([`DEVELOPMENT.md`의 키 교체](DEVELOPMENT.md#키-관리와-교체)).
+- 이 절차는 롤백용 monolith 구성 기준입니다. 검증하는 앱이 monolith 하나라 검증 목록 추가와 서명 키 변경을 한 번에 합니다. 검증하는 앱이 여럿이거나 monolith를 2대 이상으로 늘리면 한 번에 할 수 없고 단계를 나눠야 합니다([`DEVELOPMENT.md`의 키 교체](DEVELOPMENT.md#키-관리와-교체)).
+- **현재 운영 구성(`deploy/app`)에는 이 절차를 쓰지 않습니다.** 검증하는 앱이 여럿이라 한 번에 반영하면 새 키를 아직 받지 못한 모듈이 새 토큰을 거부할 수 있습니다. 또 이 구성의 member는 `jwt.yaml`을 읽지 않고 `keys/rs256-v1-*.pem` 고정 경로를 씁니다. 이 구성의 교체 절차는 아직 정하지 않았습니다.
 - 개인키가 유출되었으면 2를 기다리지 않고 1에서 `rs256-v1`을 바로 뺍니다. 그 키로 서명된 토큰은 모두 거부되고, 사용자는 Refresh Token으로 재발급받습니다.
 - 재시작 중 수십 초간 요청이 실패합니다([1. 구성](#1-구성)).
 

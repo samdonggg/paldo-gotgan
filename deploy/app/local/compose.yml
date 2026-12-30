@@ -1,0 +1,38 @@
+# 운영 nginx 설정(../nginx)의 로그인 제한을 로컬에서 확인하는 구성 (#3). 배포에는 쓰지 않는다
+#   ./verify-login-limit.sh                    # 띄우고 확인한 뒤 내린다
+#   docker compose up -d                       # 띄워 두고 직접 호출한다 (http://localhost:8880)
+# member까지 이어서 보려면 member를 8082 포트로 먼저 띄운다. 없으면 제한을 통과한 요청이 502가 된다
+name: paldo-login-limit
+
+x-nginx: &nginx
+  # 운영(../compose.yml)과 같은 이미지여야 한다
+  image: nginx:1.29-alpine
+  volumes:
+    - ../nginx:/etc/nginx/templates:ro
+  depends_on: [bff]
+
+services:
+  nginx:
+    <<: *nginx
+    environment:
+      ORIGIN_SECRET: ${ORIGIN_SECRET:-local-secret}
+      NGINX_ENVSUBST_FILTER: ^ORIGIN_SECRET$$
+    ports:
+      - "127.0.0.1:8880:80"
+
+  # 비밀값을 빠뜨린 서버
+  nginx-no-secret:
+    <<: *nginx
+    environment:
+      ORIGIN_SECRET: ""
+      NGINX_ENVSUBST_FILTER: ^ORIGIN_SECRET$$
+    ports:
+      - "127.0.0.1:8881:80"
+
+  # 프론트 레포의 BFF 대역. 두 로그인 경로를 member로 넘기기만 한다
+  bff:
+    image: nginx:1.29-alpine
+    volumes:
+      - ./bff.conf:/etc/nginx/conf.d/default.conf:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

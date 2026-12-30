@@ -51,7 +51,7 @@ require_module_keys() {
 preflight() {
   require_env_file
   require_module_keys
-  for f in compose.yml nginx/default.conf; do
+  for f in compose.yml nginx/default.conf.template; do
     [ -f "$f" ] || { echo "$f가 없다. 레포의 deploy/app을 함께 복사한다" >&2; exit 1; }
   done
   for f in keys/rs256-v1-private.pem keys/rs256-v1-public.pem; do
@@ -73,6 +73,8 @@ preflight() {
     echo "내리려면: cd /opt/paldo-gotgan && docker compose -f compose.prod.yml stop" >&2
     exit 1
   fi
+
+  [ -n "$(env_value ORIGIN_SECRET)" ] || echo "주의: .env에 ORIGIN_SECRET이 없다. 로그인 IP 제한이 꺼진 채로 뜬다(아이디 제한은 동작한다)" >&2
 
   docker compose config --quiet
 }

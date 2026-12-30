@@ -21,12 +21,14 @@ interface AuthControllerSpec {
                     로그인 아이디와 비밀번호로 로그인하고 Access Token과 Refresh Token을 발급합니다.
                     아이디는 대소문자를 구분하지 않습니다.
                     아이디가 없는 경우와 비밀번호가 틀린 경우는 같은 응답(401)을 반환합니다.
+                    같은 아이디로 여러 번 실패하면 잠시 로그인을 막습니다(429). 그동안은 비밀번호가 맞아도 로그인할 수 없습니다.
                     """
     )
     @ApiResponse(responseCode = "200", description = "로그인 성공")
     @ApiResponse(responseCode = "401", description = "아이디 또는 비밀번호 불일치")
     @ApiResponse(responseCode = "403", description = "이용이 정지된 회원")
     @ApiResponse(responseCode = "422", description = "요청 값 검증 실패")
+    @ApiResponse(responseCode = "429", description = "로그인 시도 횟수 초과")
     ResponseEntity<TokenResponse> login(LoginRequest request);
 
     // Access Token이 만료된 뒤에 부르는 API라 토큰 없이 호출한다

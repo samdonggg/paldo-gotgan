@@ -20,6 +20,7 @@ public class LoginFacade implements LoginUseCase {
 
     private final AuthService authService;
     private final PasswordEncoder passwordEncoder;
+    private final LoginAttemptLimiter loginAttemptLimiter;
 
     /**
      * 존재하지 않는 아이디로 로그인할 때 비밀번호 비교에 쓰는 해시.
@@ -29,9 +30,11 @@ public class LoginFacade implements LoginUseCase {
      */
     private final String dummyPasswordHash;
 
-    public LoginFacade(AuthService authService, PasswordEncoder passwordEncoder) {
+    public LoginFacade(AuthService authService, PasswordEncoder passwordEncoder,
+                       LoginAttemptLimiter loginAttemptLimiter) {
         this.authService = authService;
         this.passwordEncoder = passwordEncoder;
+        this.loginAttemptLimiter = loginAttemptLimiter;
         // 회원가입과 같은 인코더(DelegatingPasswordEncoder, 기본 bcrypt 강도 10)로 만들어야 비교 비용이 같아진다.
         // 인코더 알고리즘이나 강도를 바꾸면 기존 회원 해시와 비용이 달라지므로 이 부분도 함께 점검한다.
         this.dummyPasswordHash = passwordEncoder.encode("dummy-password-for-timing");
@@ -42,10 +45,16 @@ public class LoginFacade implements LoginUseCase {
      * Refresh Token은 해시로 저장되므로 원문은 반환값으로만 얻을 수 있다.
      *
      * @throws RestApiException 아이디가 없거나 비밀번호가 틀리거나 탈퇴한 회원이면 {@code INVALID_CREDENTIALS},
-     *                          정지된 회원이면 {@code MEMBER_SUSPENDED}
+     *                          정지된 회원이면 {@code MEMBER_SUSPENDED},
+     *                          같은 아이디의 실패가 한도를 넘었으면 {@code TOO_MANY_LOGIN_ATTEMPTS}
      */
     @Override
     public TokenResult login(LoginCommand command) {
+        // bcrypt 비교까지 제한 안에서 실행해, 막힌 요청은 CPU를 쓰지 않는다
+        return loginAttemptLimiter.limit(command.loginId(), () -> authenticateAndIssue(command));
+    }
+
+    private TokenResult authenticateAndIssue(LoginCommand command) {
         LoginCredential credential = authenticate(command);
         // 탈퇴·정지 확인은 발급 트랜잭션 안에서 최신 상태로 한다. 비밀번호가 틀리면 여기까지 오지 않으므로
         // 틀린 비밀번호에는 회원 상태와 관계없이 INVALID_CREDENTIALS가 나간다

@@ -8,7 +8,8 @@ spring:
     name: member
   config:
     # Kafka 접속·직렬화 설정은 common-kafka.yaml 한 곳에서 관리한다. 앱마다 다르면 서로 메시지를 읽지 못한다 (#538)
-    import: optional:file:${OK_ROOT_DIR:.}/.env[.properties],optional:file:.env[.properties],classpath:common-kafka.yaml,classpath:common-async.yaml
+    # Redis 접속·타임아웃은 common-redis.yaml에서 가져온다. 빠지면 Redis 장애 때 로그인과 토큰 검사가 기본 타임아웃(수십 초)까지 기다린다 (#3)
+    import: optional:file:${OK_ROOT_DIR:.}/.env[.properties],optional:file:.env[.properties],classpath:common-redis.yaml,classpath:common-kafka.yaml,classpath:common-async.yaml
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/paldogotgan_member?serverTimezone=${APP_TIME_ZONE:Asia/Seoul}&characterEncoding=UTF-8
     username: ${DB_USERNAME:myuser}
@@ -55,6 +56,12 @@ jwt:
     key-id: rs256-v1
     private-key: file:${OK_ROOT_DIR:.}/keys/rs256-v1-private.pem
 auth:
+  login-attempt:
+    # 같은 로그인 아이디의 시도 제한(LoginAttemptLimiter, #3). 첫 시도부터 window 안에 max-failures번 실패하면 block-duration 동안 막는다.
+    # 값을 빼면 같은 기본값(10회, 10분, 10분)을 쓴다
+    max-failures: 10
+    window: 10m
+    block-duration: 10m
   refresh-token:
     # 만료된 Refresh Token 정리. 값을 빼면 스케줄러의 기본값(매시 정각, 1000행씩)을 쓴다.
     # 부하 테스트처럼 짧게 돌릴 때는 AUTH_REFRESH_TOKEN_CLEANUP_CRON(예: "*/30 * * * * *"), AUTH_REFRESH_TOKEN_CLEANUP_BATCH_SIZE

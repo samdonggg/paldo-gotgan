@@ -4,7 +4,10 @@ import com.ok.common.exception.RestApiException;
 import com.ok.member.auth.application.dto.LoginCommand;
 import com.ok.member.auth.application.dto.LoginCredential;
 import com.ok.member.auth.application.dto.TokenResult;
+import com.ok.member.auth.application.port.out.LoginAttemptRecorder;
+import com.ok.member.auth.config.LoginAttemptProperties;
 import com.ok.member.auth.exception.AuthErrorCode;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -12,6 +15,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -19,6 +23,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
@@ -38,13 +43,18 @@ class LoginFacadeTest {
     @Mock
     PasswordEncoder passwordEncoder;
 
+    @Mock
+    LoginAttemptRecorder loginAttemptRecorder;
+
     private LoginFacade loginFacade;
 
     @BeforeEach
     void setUp() {
         // 생성자에서 아이디가 없을 때 비교할 더미 해시를 만든다
         given(passwordEncoder.encode(anyString())).willReturn(DUMMY_HASH);
-        loginFacade = new LoginFacade(authService, passwordEncoder);
+        loginFacade = new LoginFacade(authService, passwordEncoder, new LoginAttemptLimiter(loginAttemptRecorder,
+                new LoginAttemptProperties(10, Duration.ofMinutes(10), Duration.ofMinutes(10)),
+                Clock.systemDefaultZone(), new SimpleMeterRegistry()));
     }
 
     @Test
@@ -89,6 +99,20 @@ class LoginFacadeTest {
                 .isInstanceOfSatisfying(RestApiException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(AuthErrorCode.INVALID_CREDENTIALS));
         then(authService).should(never()).issueLoginTokens(any());
+    }
+
+    // 막힌 요청이 bcrypt를 돌리면 제한을 걸어도 CPU 소진을 막지 못한다
+    @Test
+    void 시도_한도를_넘으면_회원을_조회하거나_비밀번호를_비교하지_않는다() {
+        // given
+        given(loginAttemptRecorder.increment(anyString(), anyInt(), any(), any())).willReturn(11L);
+
+        // when & then
+        assertThatThrownBy(() -> loginFacade.login(new LoginCommand("tester01", "password1!")))
+                .isInstanceOfSatisfying(RestApiException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(AuthErrorCode.TOO_MANY_LOGIN_ATTEMPTS));
+        then(authService).shouldHaveNoInteractions();
+        then(passwordEncoder).should(never()).matches(any(), any());
     }
 
 }

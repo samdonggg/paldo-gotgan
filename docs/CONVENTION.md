@@ -249,7 +249,7 @@ public static CartResponse of(Cart cart, List<CartItem> items) { ... }
 ```
 // 좋은 예: 여러 모듈이 쓰는 코드
 common.exception.RestApiException      (media, member, order, payout이 사용)
-common.jpa.entity.BaseIdAndTime        (member, order, payout, wallet이 사용)
+common.jpa.entity.BaseTime             (member, order, payout, wallet 등이 사용)
 
 // 나쁜 예: 한 모듈만 쓰는 코드를 common에 둔다
 common.media.dto.MediaInfo             (media만 사용)
@@ -369,8 +369,6 @@ class PayoutFindRepository { ... }
 
 **이유**: 생성·수정 시각은 정책상 데이터의 생성과 변경에 대한 기록을 남기기 위해 모든 엔티티에 둔다. 모든 엔티티가 같은 방식이라 공통 부모로 둔다. 반면 ID 전략은 나중에 성능이나 비즈니스 요구에 따라 다르게 가져갈 수 있어서, 공통 부모에 고정하면 엔티티마다 전략을 바꾸기 어렵다.
 
-> 현재 코드는 ID와 시각을 함께 가진 `BaseIdAndTime`이다. `BaseTime`으로의 전환은 별도 작업에서 한다.
-
 ```java
 // 좋은 예: 시각은 BaseTime, ID는 엔티티에서 정의한다
 @Entity
@@ -382,8 +380,15 @@ public class Wallet extends BaseTime {
     ...
 }
 
-// 나쁜 예: ID까지 공통 부모에 고정한다 (현재의 BaseIdAndTime)
-public class Wallet extends BaseIdAndTime { ... }
+// 나쁜 예: ID까지 공통 부모에 고정한다
+@MappedSuperclass
+public abstract class BaseTime {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    ...
+}
 ```
 
 ### 4.2 삭제 방식
@@ -415,7 +420,7 @@ cartItemRepository.delete(cartItem);
 // 좋은 예
 @Entity
 @Table(name = "buyer_wallet", catalog = WalletSchema.NAME)
-public class BuyerWallet extends BaseIdAndTime { ... }
+public class BuyerWallet extends BaseTime { ... }
 
 // 나쁜 예: schema는 MySQL에서 무시된다
 @Table(name = "buyer_wallet", schema = "paldogotgan_wallet")

@@ -20,7 +20,7 @@ paths:
 // O
 @Entity
 @Table(name = "buyer_wallet", catalog = WalletSchema.NAME)
-public class BuyerWallet extends BaseIdAndTime { ... }
+public class BuyerWallet extends BaseTime { ... }
 
 // X: schema는 MySQL에서 무시된다
 @Table(name = "buyer_wallet", schema = "paldogotgan_wallet")
@@ -29,7 +29,6 @@ public class BuyerWallet extends BaseIdAndTime { ... }
 ## 공통 부모·삭제
 
 - 공통 부모는 생성·수정 시각(`createdAt`, `updatedAt`)만 가진 `BaseTime`이다. ID는 부모에 두지 않고 엔티티마다 정의한다.
-- 현재 코드는 ID와 시각을 함께 가진 `BaseIdAndTime`이다. `BaseTime` 전환은 별도 작업이므로, 기존 코드를 임의로 바꾸지 않는다.
 - 삭제는 soft delete로 처리하고 삭제 시각은 `deleted_at` 컬럼에 기록한다. `repository.delete(...)`로 행을 지우지 않는다.
 
 **이유**: 생성·수정 시각은 정책상 모든 엔티티에 두므로 공통 부모로 둔다. ID 전략은 성능이나 비즈니스 요구에 따라 엔티티마다 달라질 수 있어 부모에 고정하지 않는다. 행을 지우지 않고 삭제 시각만 남기면 삭제한 데이터를 추적할 수 있다.

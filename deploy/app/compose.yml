@@ -57,7 +57,13 @@ services:
     ports:
       - "80:80"
     volumes:
-      - ./nginx:/etc/nginx/conf.d:ro
+      # 이미지가 뜰 때 *.template의 환경 변수를 채워 conf.d에 쓴다
+      - ./nginx:/etc/nginx/templates:ro
+    environment:
+      # Vercel을 거친 요청인지 확인하는 값 (#3). 비우면 로그인 IP 제한이 꺼진다. Vercel이 보내기 시작한 뒤에 넣는다
+      ORIGIN_SECRET: ${ORIGIN_SECRET:-}
+      # nginx 변수($host 등)와 이름이 같은 환경 변수가 있어도 바꾸지 않게 이 값만 채운다
+      NGINX_ENVSUBST_FILTER: ^ORIGIN_SECRET$$
     mem_limit: 64m
 
   media:

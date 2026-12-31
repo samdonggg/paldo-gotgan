@@ -13,7 +13,7 @@ import java.util.Optional;
 public interface MemberAuthAccountUseCase {
 
     /**
-     * 로그인 아이디로 비밀번호 확인에 필요한 값을 조회한다.
+     * 로그인 아이디로 비밀번호 확인에 필요한 값을 조회한다. 저장된 아이디와 글자까지 같을 때만 돌려준다.
      * 탈퇴 회원도 그대로 돌려준다. 틀린 비밀번호에는 회원 상태와 관계없이 같은 응답을 주도록, 상태는 비밀번호를 확인한 뒤
      * {@link #findAuthAccount}로 판단한다.
      */

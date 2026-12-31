@@ -17,7 +17,7 @@ services:
       DB_HOST: mysql
       DB_PORT: 3306
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      # 모듈 단독 실행은 common-redis.yaml을 가져오지 않아 Spring Boot 기본 키로 Redis 주소를 정한다
+      # common-redis.yaml을 가져오지 않는 모듈도 있어 Spring Boot 기본 키로 Redis 주소를 정한다. 가져오는 모듈에서도 이 값이 이긴다
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
       # 모듈 설정이 ${OK_ROOT_DIR}/keys 에서 JWT 키를 읽는다. 컨테이너의 작업 디렉터리(/app)에 keys를 연결한다

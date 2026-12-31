@@ -374,7 +374,7 @@ docker compose down                          # 종료 (data/mysql 은 유지됨)
 | `spring.flyway.out-of-order` | `${FLYWAY_OUT_OF_ORDER:false}` | 순서가 뒤바뀐 마이그레이션 허용 여부. 기본은 운영과 같게 막고, 개발 중 필요할 때만 `FLYWAY_OUT_OF_ORDER=true`로 엽니다 |
 | `spring.modulith.events.republish-outstanding-events-on-restart` | `${MODULITH_REPUBLISH_ON_RESTART:false}` | 재시작할 때 처리하지 못한 이벤트를 다시 발행할지 |
 | `spring.jackson`, `spring.jpa.properties.hibernate.jdbc.time_zone` | `${APP_TIME_ZONE:Asia/Seoul}` | JSON, JDBC, Hibernate의 시간대. 자세한 내용은 [타임존](#타임존) |
-| `spring.data.redis.*` | `host`=`${REDIS_HOST:localhost}`, `port`=`${REDIS_PORT:6379}`, `${REDIS_PASSWORD:}`, 연결 2s·응답 1s. `REDIS_MODE=cluster`이면 `common-redis-cluster.yaml`이 더해져 `cluster.nodes`=`${REDIS_CLUSTER_NODES:...}`, 리다이렉트 3회, 복제본 우선 읽기, 토폴로지 30초 주기 갱신(리다이렉트·재연결 때는 즉시 갱신) | Redis 접속 정보와 타임아웃. 모듈 yaml에 직접 적지 않고 `common`의 `common-redis.yaml` 한 곳에 있습니다. 모듈 yaml에 직접 적지 않고 `common`의 `common-redis.yaml` 한 곳에 있습니다. 지금은 monolith만 `spring.config.import: classpath:common-redis.yaml`로 가져오고, 모듈은 Redis를 쓰기 시작할 때 자기 yaml의 import에 이 항목을 추가합니다. 값을 바꿀 때는 그 파일만 고칩니다. 리포지터리는 쓰지 않아 `repositories.enabled: false`입니다 |
+| `spring.data.redis.*` | `host`=`${REDIS_HOST:localhost}`, `port`=`${REDIS_PORT:6379}`, `${REDIS_PASSWORD:}`, 연결 2s·응답 1s. `REDIS_MODE=cluster`이면 `common-redis-cluster.yaml`이 더해져 `cluster.nodes`=`${REDIS_CLUSTER_NODES:...}`, 리다이렉트 3회, 복제본 우선 읽기, 토폴로지 30초 주기 갱신(리다이렉트·재연결 때는 즉시 갱신) | Redis 접속 정보와 타임아웃. 모듈 yaml에 직접 적지 않고 `common`의 `common-redis.yaml` 한 곳에 있습니다. 모듈 yaml에 직접 적지 않고 `common`의 `common-redis.yaml` 한 곳에 있습니다. 지금은 monolith와 member가 `spring.config.import: classpath:common-redis.yaml`로 가져오고, 다른 모듈은 Redis를 쓰기 시작할 때 자기 yaml의 import에 이 항목을 추가합니다. 값을 바꿀 때는 그 파일만 고칩니다. 리포지터리는 쓰지 않아 `repositories.enabled: false`입니다 |
 | `trace.node-id` | `0` | traceId(Snowflake)에 들어가는 노드 번호(0~1023). 설정이 없으면 0이고, 범위를 벗어나면 기동이 실패합니다. 서버(인스턴스)를 둘 이상 띄울 때 서버마다 다르게 지정합니다. 자세한 내용은 [12. 추적](#12-추적-traceid) |
 | `app.async.*` | `default-executor`, `executors.<이름>.*` | 비동기 실행기(가상 스레드)의 설정. `event` 실행기의 값은 `common`의 `common-async.yaml` 한 곳에 있고, 모듈이 쓰는 실행기는 이름을 붙여 추가합니다. 자세한 내용은 [11. 비동기 처리](#11-비동기-처리-이벤트-리스너와-async) |
 | `jwt.verification-keys` | `file:${OK_ROOT_DIR:.}/keys/rs256-v1-public.pem` | 검증용 공개키. 저장소 루트의 `keys/`에서 읽습니다. member는 서명용 개인키 `jwt.signing`(`keys/rs256-v1-private.pem`)도 둡니다. 파일이 없으면 기동이 실패합니다(테스트는 `application-test.yml`의 테스트 키를 씁니다). 자세한 내용은 [키 관리와 교체](#키-관리와-교체) |
@@ -959,20 +959,21 @@ com.ok.member.member
 
 `member` 하위 도메인의 비밀번호 변경(#561)은 로그인과 같이 `MemberPasswordFacade`(트랜잭션 없음, bcrypt)와 `MemberService`(회원 행 잠금, 짧은 트랜잭션)로 나눕니다. 비밀번호 해시를 읽는 메서드와 바꾸는 메서드는 확인 없이 이어 부르지 못하도록 입력 포트에 넣지 않고 package-private으로 둡니다. 토큰 최소 버전은 출력 포트 `TokenVersionRecorder`로 남기고, 구현 `adapter/out/token/TokenVersionStoreAdapter`가 common의 `TokenVersionStore`에 맡깁니다. 다시 채우기는 `adapter/in/scheduler/TokenVersionResyncScheduler` → `TokenVersionResyncFacade`입니다. 흐름은 "8. 인증"의 "비밀번호 변경과 토큰 폐기"를 봅니다.
 
-`auth` 하위 도메인은 저장소 말고도 출력 포트가 둘 더 있습니다.
+`auth` 하위 도메인은 저장소 말고도 출력 포트가 더 있습니다.
 
 ```
 com.ok.member.auth
 ├── config/               JWT 서명 키 설정, 비밀번호 인코더
 ├── application/
 │   ├── port/in/          LoginUseCase, TokenReissueUseCase, LogoutUseCase, RefreshTokenCleanupUseCase
-│   ├── port/out/         RefreshTokenRepository, AccessTokenIssuer, MemberCredentialReader, SellerApprovalReader
-│   └── service/          LoginFacade(트랜잭션 밖 비밀번호 확인), AuthService(트랜잭션), RefreshTokenService, RefreshTokenCleanupService
+│   ├── port/out/         RefreshTokenRepository, AccessTokenIssuer, MemberCredentialReader, SellerApprovalReader, LoginAttemptRecorder
+│   └── service/          LoginFacade(트랜잭션 밖 비밀번호 확인), LoginAttemptLimiter(아이디별 시도 제한), AuthService(트랜잭션), RefreshTokenService, RefreshTokenCleanupService
 └── adapter/
     ├── in/web/           AuthController, JwksController
     ├── in/scheduler/     RefreshTokenCleanupScheduler (만료된 Refresh Token 정리)
     ├── out/persistence/  RefreshTokenJpaRepository
     ├── out/token/        JwtAccessTokenIssuer (JWT 서명)
+    ├── out/attempt/      LoginAttemptCounterAdapter (common의 AttemptCounter로 시도 횟수 기록)
     └── out/member/       MemberAuthAdapter (member·seller 유스케이스 호출)
 ```
 
@@ -1312,6 +1313,28 @@ openssl pkey -in keys/rs256-v1-private.pem -pubout -out keys/rs256-v1-public.pem
 - 검증 앱이 JWKS를 쓰면 1은 member의 `verification-keys`에만 추가하고 member를 재시작합니다. 다른 앱은 바꾸지 않습니다. 2는 캐시 시간(기본 5분) 이상 기다린 뒤 합니다. 처음 보는 `kid`는 바로 다시 받아 오므로 기다리지 않아도 대개 동작하지만, 모든 앱이 새 키를 받은 상태에서 서명을 바꾸는 편이 안전합니다. 3도 member만 고칩니다.
 - 개인키가 유출되었으면 3을 기다리지 않고 옛 키를 바로 뺍니다. 그 키로 서명된 토큰이 모두 거부되고, 사용자는 Refresh Token으로 재발급받습니다. Refresh Token은 JWT가 아니라서 영향이 없습니다.
   검증 앱이 JWKS를 쓰면 member에서 뺀 키도 검증 앱의 캐시 시간(기본 5분)이 끝날 때까지는 계속 통과합니다. 바로 막아야 하면 검증 앱을 재시작해 캐시를 비웁니다.
+
+### 로그인 시도 제한 (#3)
+
+로그인은 두 곳에서 제한합니다. 둘 다 429를 주고 본문의 `detail`이 같습니다. 정한 이유는 [ADR](decisions/member/3-login-attempt-limit.md)에 있습니다.
+
+| 위치 | 기준 | 한도 |
+|---|---|---|
+| 앱(`LoginAttemptLimiter`) | 로그인 아이디 | 첫 시도부터 10분 안에 10회 실패하면 10분 차단 (`auth.login-attempt.*`) |
+| nginx :80(`deploy/app/nginx`) | `X-Origin-Secret`이 맞으면 `X-Forwarded-For`의 사용자 IP | 분당 10회, burst 10 |
+| nginx :80 | 맞지 않으면(서버를 직접 부른 요청) 접속 IP | 분당 60회, burst 30 |
+
+- 앱은 bcrypt 비교 **전에** Redis(`member:login-attempt:{loginId}`)에서 시도를 먼저 셉니다. 로그인에 성공하거나 정지 회원(403)이면 지웁니다. 401은 없는 아이디와 탈퇴 회원까지 모두 셉니다. 서버 오류(500)로 끝난 시도는 되돌려 세지 않습니다.
+- 차단 중에는 비밀번호가 맞아도 429(`auth/too-many-login-attempts`)이고, 요청을 더 보내도 차단 시간은 늘지 않습니다. 바로 풀려면 그 아이디의 Redis 키를 지웁니다.
+- Redis 장애 중에는 아이디 제한 없이 통과시킵니다. 로그인마다 Redis 타임아웃만큼 늦어질 수 있습니다.
+- 지표는 `login.attempt.limit{result=blocked}`(막음), `{result=skipped}`(Redis 장애로 통과)입니다. 모듈 단독 실행은 health만 노출하므로 지표를 보려면 `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=health,prometheus`로 띄웁니다.
+- 웹 요청은 Vercel을 거쳐 와 nginx에는 Vercel의 IP가 보입니다. 서버 `.env`의 `ORIGIN_SECRET`과 Vercel이 보내는 `X-Origin-Secret`이 같아야 사용자 IP로 셉니다. 비워 두면 nginx의 IP 제한은 꺼지고 아이디 제한만 동작합니다.
+- **Vercel이 `X-Origin-Secret`을 보내기 시작한 뒤에 서버에 `ORIGIN_SECRET`을 넣습니다.** 먼저 넣으면 웹 사용자들이 Vercel IP로 묶여 한도를 나눠 쓰고, 한 사람이 한도를 채우면 다른 사람도 로그인하지 못합니다.
+- nginx 설정은 템플릿이라 고치면 컨테이너를 다시 만들어야 합니다. 로컬에서는 아래로 확인합니다(Docker만 있으면 됩니다).
+
+```bash
+./deploy/app/local/verify-login-limit.sh
+```
 
 ### 토큰 재발급
 

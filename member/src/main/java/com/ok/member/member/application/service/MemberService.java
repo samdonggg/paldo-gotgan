@@ -49,7 +49,10 @@ public class MemberService implements MemberInfoUseCase, MemberAuthAccountUseCas
 
     @Override
     public Optional<MemberLoginCredential> findLoginCredential(String loginId) {
+        // DB 정렬 규칙은 악센트를 구분하지 않아 tëster01로도 tester01 회원이 나온다. 로그인 시도 제한은 입력한 아이디로 세므로,
+        // 정확히 같은 아이디만 인정하지 않으면 글자를 바꿔 가며 한 계정을 한도 없이 시도할 수 있다
         return memberRepository.findByLoginId(loginId)
+                .filter(member -> member.getLoginId().equals(loginId))
                 .map(member -> new MemberLoginCredential(member.getId(), member.getPassword()));
     }
 

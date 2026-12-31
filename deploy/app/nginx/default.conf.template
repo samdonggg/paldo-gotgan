@@ -1,0 +1,184 @@
+# 이 파일은 템플릿이다. nginx 컨테이너가 뜰 때 ${ORIGIN_SECRET}만 환경 변수 값으로 바꿔 conf.d/default.conf로 만든다.
+# 바꾼 뒤에는 deploy/app/local/verify-login-limit.sh로 로그인 제한이 의도대로 동작하는지 확인한다.
+
+# 로그인 요청의 IP별 제한 (#3)
+# 웹 요청은 Vercel을 거쳐 와서 $remote_addr가 사용자가 아니라 Vercel의 IP다. 80 포트는 직접 호출할 수도 있어
+# X-Forwarded-For를 그냥 믿으면 위조된다. Vercel과 나눠 가진 비밀값이 맞을 때만 X-Forwarded-For를 사용자 IP로 쓴다.
+# 비밀값이 없으면 IP 제한을 끈다. 그 상태로 접속 IP를 세면 Vercel을 거친 사용자가 한도를 나눠 써,
+# 한 사람이 한도를 채우는 것만으로 다른 사람의 로그인까지 막힌다.
+# 그래서 Vercel이 X-Origin-Secret을 보내기 시작한 뒤에 서버에 값을 넣는다. 순서가 바뀌면 같은 문제가 생긴다.
+map_hash_bucket_size 256;
+
+map "${ORIGIN_SECRET}" $origin_secret_set {
+    default 1;
+    ""      0;
+}
+
+map $http_x_origin_secret $origin_secret_matched {
+    default            0;
+    "${ORIGIN_SECRET}" 1;
+}
+
+# 비밀값을 설정하지 않으면 위의 비교가 "헤더 없음"과 같아진다. 헤더가 없으면 비교 결과와 상관없이 믿지 않는다
+map $http_x_origin_secret $from_vercel {
+    ""      0;
+    default $origin_secret_matched;
+}
+
+# 앞쪽 값은 사용자가 써 보낼 수 있으므로 Vercel이 붙인 맨 오른쪽 값만 쓴다.
+# 포트가 붙어 오면 접속할 때마다 키가 달라져 제한이 걸리지 않으므로 뗀다
+map $http_x_forwarded_for $forwarded_ip {
+    default "";
+    "~(?<last_v4>[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)(:[0-9]+)?\s*$" $last_v4;
+    "~\[(?<last_v6_bracket>[0-9a-fA-F:]+)\](:[0-9]+)?\s*$" $last_v6_bracket;
+    "~(?<last_v6>[0-9a-fA-F:]+)\s*$" $last_v6;
+}
+
+# 키가 빈 문자열이면 그 영역에서는 세지 않는다. 요청마다 아래 두 키 중 하나만 채워지고, 비밀값이 없으면 둘 다 빈다
+map "$from_vercel $forwarded_ip" $login_user_key {
+    default "";
+    "~^1 (?<user_ip>.+)$" $user_ip;
+}
+map "$origin_secret_set$login_user_key" $login_peer_key {
+    default "";
+    "1"     $binary_remote_addr;
+}
+
+limit_req_zone $login_user_key zone=login_user:10m rate=10r/m;
+# Vercel을 거치지 않고 서버를 직접 부른 요청이다
+limit_req_zone $login_peer_key zone=login_peer:10m rate=60r/m;
+
+server {
+    listen 80 default_server;
+    server_name _;
+
+    server_tokens off;
+
+    client_max_body_size 32m;
+
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $bff_upstream http://bff:8787;
+
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    # 비밀값은 여기서만 쓴다. BFF가 받은 헤더를 그대로 넘기므로 뒤로 새지 않게 지운다
+    proxy_set_header X-Origin-Secret   "";
+
+    # 두 로그인 경로는 같은 영역을 쓴다. 경로를 바꿔 가며 보내도 한도를 따로 받지 못한다
+    location = /api/v1/auth/login {
+        limit_req zone=login_user burst=10 nodelay;
+        limit_req zone=login_peer burst=30 nodelay;
+        limit_req_status 429;
+        error_page 429 @login_limited;
+        proxy_pass $bff_upstream;
+        proxy_read_timeout 130s;
+        proxy_send_timeout 130s;
+    }
+
+    location = /bff/session/login {
+        limit_req zone=login_user burst=10 nodelay;
+        limit_req zone=login_peer burst=30 nodelay;
+        limit_req_status 429;
+        error_page 429 @login_limited;
+        proxy_pass $bff_upstream;
+        proxy_read_timeout 130s;
+        proxy_send_timeout 130s;
+    }
+
+    # 앱의 429(auth/too-many-login-attempts)와 같은 모양으로 답한다. 프론트가 detail을 그대로 보여 준다
+    location @login_limited {
+        internal;
+        default_type application/problem+json;
+        return 429 '{"type":"about:blank","title":"Too Many Requests","status":429,"detail":"로그인 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.","instance":"$uri"}';
+    }
+
+    # URL 표준은 역슬래시를 /로 읽지만 nginx는 그대로 둔다. BFF가 로그인 경로로 바꿔 읽어 제한을 피할 수 있으므로 막는다
+    location ~ "\\\\" {
+        return 400;
+    }
+
+    location /api/v1/ {
+        proxy_pass $bff_upstream;
+        proxy_read_timeout 130s;
+        proxy_send_timeout 130s;
+    }
+
+    location /bff/ {
+        proxy_pass $bff_upstream;
+        proxy_read_timeout 130s;
+        proxy_send_timeout 130s;
+    }
+
+    location /internal/ {
+        return 404;
+    }
+
+    location / {
+        return 404;
+    }
+}
+
+server {
+    listen 8080 default_server;
+    server_name _;
+    server_tokens off;
+    client_max_body_size 32m;
+
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 130s;
+    proxy_send_timeout 130s;
+
+    location /internal/ {
+        allow 127.0.0.1;
+        deny all;
+
+        location /internal/v1/wallets  { proxy_pass http://127.0.0.1:8083; }
+        location /internal/v1/orders   { proxy_pass http://127.0.0.1:8084; }
+        location /internal/v1/products { proxy_pass http://127.0.0.1:8085; }
+        location /internal/v1/delivery { proxy_pass http://127.0.0.1:8086; }
+        location /internal/ { return 404; }
+    }
+
+    location = /.well-known/jwks.json { proxy_pass http://127.0.0.1:8082; }
+
+    location /api/v1/media { proxy_pass http://127.0.0.1:8081; }
+
+    location /api/v1/auth                       { proxy_pass http://127.0.0.1:8082; }
+    location /api/v1/members                    { proxy_pass http://127.0.0.1:8082; }
+    location /api/v1/sellers/me/applications    { proxy_pass http://127.0.0.1:8082; }
+    location /api/v1/sellers/me/profile         { proxy_pass http://127.0.0.1:8082; }
+    location /api/v1/admin/seller-applications  { proxy_pass http://127.0.0.1:8082; }
+    location /api/v1/stores                     { proxy_pass http://127.0.0.1:8082; }
+
+    location /api/v1/wallets        { proxy_pass http://127.0.0.1:8083; }
+    location /api/v1/admin/wallets  { proxy_pass http://127.0.0.1:8083; }
+
+    location /api/v1/cart   { proxy_pass http://127.0.0.1:8084; }
+    location /api/v1/orders { proxy_pass http://127.0.0.1:8084; }
+
+    location /api/v1/products                 { proxy_pass http://127.0.0.1:8085; }
+    location /api/v1/reviews                  { proxy_pass http://127.0.0.1:8085; }
+    location /api/v1/sellers/me/products      { proxy_pass http://127.0.0.1:8085; }
+    location /api/v1/admin/review-analysis    { proxy_pass http://127.0.0.1:8085; }
+    location /api/v1/admin/product-search     { proxy_pass http://127.0.0.1:8085; }
+
+    location /api/v1/shipments              { proxy_pass http://127.0.0.1:8086; }
+    location /api/v1/seller/shipments       { proxy_pass http://127.0.0.1:8086; }
+    location /api/v1/carrier-notifications  { proxy_pass http://127.0.0.1:8086; }
+    location /api/v1/admin/postal-regions   { proxy_pass http://127.0.0.1:8086; }
+
+    location /api/v1/payouts        { proxy_pass http://127.0.0.1:8087; }
+    location /api/v1/admin/payouts  { proxy_pass http://127.0.0.1:8087; }
+
+    location /api/v1/refunds         { proxy_pass http://127.0.0.1:8088; }
+    location /api/v1/seller/refunds  { proxy_pass http://127.0.0.1:8088; }
+
+    location / {
+        return 404;
+    }
+}

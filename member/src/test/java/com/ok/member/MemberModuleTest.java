@@ -3,6 +3,7 @@ package com.ok.member;
 import com.ok.common.config.JpaConfig;
 import com.ok.common.config.JwtProperties;
 import com.ok.common.media.MediaUrlResolver;
+import com.ok.common.security.AttemptCounter;
 import com.ok.common.security.TokenVersionStore;
 import com.ok.member.auth.adapter.in.web.JwksController;
 import com.ok.member.member.adapter.out.persistence.MemberJpaRepository;
@@ -64,6 +65,10 @@ public class MemberModuleTest {
     // 토큰 최소 버전 저장소(Redis 구현)도 common 모듈에 있어 걸러진다. 이 테스트는 비밀번호를 바꾸지 않으므로 가짜로 둔다
     @MockitoBean
     TokenVersionStore tokenVersionStore;
+
+    // 로그인 시도 횟수 저장소(Redis 구현)도 같은 이유로 걸러진다. 이 테스트는 로그인하지 않으므로 가짜로 둔다
+    @MockitoBean
+    AttemptCounter attemptCounter;
 
     @MockitoBean
     JwtEncoder jwtEncoder;

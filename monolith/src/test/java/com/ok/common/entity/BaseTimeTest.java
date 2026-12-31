@@ -4,6 +4,7 @@ import com.ok.PaldoGotganApplication;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.TestPropertySource;
 import com.ok.common.config.JpaConfig;
+import com.ok.common.config.QueryDslConfig;
 import com.ok.testsupport.TestcontainersConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,16 +26,16 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.flyway.locations=classpath:db/migration/common",
         "spring.jpa.hibernate.ddl-auto=none"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({JpaConfig.class, TestcontainersConfiguration.class})
-class BaseIdAndTimeTest {
+// 모든 모듈의 리포지터리가 함께 뜨는데 @DataJpaTest는 @Configuration을 읽지 않으므로, QueryDSL 리포지터리에 필요한 설정을 직접 넣는다
+@Import({JpaConfig.class, QueryDslConfig.class, TestcontainersConfiguration.class})
+class BaseTimeTest {
     @Autowired
     TestEntityManager em;
 
     @Test
-    void 저장하면_id와_생성_수정_시각이_채워진다() {
+    void 저장하면_생성_수정_시각이_채워진다() {
         TestAuditEntity entity = em.persistAndFlush(new TestAuditEntity("before"));
 
-        assertThat(entity.getId()).isNotNull();
         assertThat(entity.getCreatedAt()).isNotNull();
         assertThat(entity.getUpdatedAt()).isNotNull();
     }
